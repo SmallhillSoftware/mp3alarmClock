@@ -10,6 +10,8 @@
 #include <SPI.h>
 #include <Adafruit_VS1053.h>
 #include "MCP23008.h"
+#include <Wire.h>
+#include <Rtc_Pcf8563.h>
 
 /******************************************************************************
  * globale Defines
@@ -76,6 +78,7 @@
 #define D_eepromAdrFileHandling      0
 #define D_eepromAdrAlarmHr           1
 #define D_eepromAdrAlarmMin          2
+#define D_eepromAdrRtcAvailable      3
 
 
 /******************************************************************************
@@ -86,7 +89,7 @@ Adafruit_VS1053_FilePlayer musicPlayer =
   Adafruit_VS1053_FilePlayer(VS1053RESETpin, VS1053CSpin, VS1053DCSpin, VS1053DREQpin, SDCARDCSpin);
 
 byte BT_mk_month = 4;
-byte BT_mk_day = 10;
+byte BT_mk_day = 11;
 
 bool BL_setupFinished = false;
 
@@ -110,6 +113,9 @@ int INT_digitToUpdate = 0;
 
 //i2c-port-extender
 MCP23008 MCP(0x20);
+
+//init the real time clock
+Rtc_Pcf8563 rtc;
 
 #define D_ALMBUTTON     0
 #define D_SETTIMEBUTTON 1
@@ -150,6 +156,9 @@ char C_filename[12];
 bool B_playMusic = false;
 
 #define D_invertedAmpVolume 45
+
+byte BT_rtcYear;
+bool B_rtcAvailable;
 
 /******************************************************************************
  * Funktionen
@@ -372,6 +381,19 @@ byte bt_eepromData;
 
   MCP.write1(D_MID_LEDS_OUT, HIGH); //klappt
   MCP.write1(D_D2_DP_OUT, HIGH);
+
+  B_rtcAvailable = false;
+  BT_rtcYear = rtc.getYear();
+  if (BT_rtcYear == 0)
+  {
+    EEPROM.update(D_eepromAdrRtcAvailable, 0);
+    rtc.setDate(1, 4, 1, 1, 26);
+  }
+  BT_rtcYear = rtc.getYear();
+  if (BT_rtcYear != 0)
+  {
+    B_rtcAvailable = true;
+  }
   
   //signalize that the setup routine is finished
   BL_setupFinished = true;
@@ -526,6 +548,17 @@ byte bt_eepromData;
   {
     case D_PowerOff_State:
       BT_prevState = BT_State; //store previous state
+      bt_eepromData = EEPROM.read(D_eepromAdrRtcAvailable);
+      if (bt_eepromData == 1)
+      {
+        B_timeFromRtc = true;
+        BT_currHr  = rtc.getHour();
+        BT_currMin = rtc.getMinute();
+      }
+      else
+      {
+        B_timeFromRtc = false;
+      }
       BT_State = D_ShowVersion_State;
       break; //D_PowerOff_State
     case D_ShowVersion_State:
@@ -635,6 +668,12 @@ byte bt_eepromData;
       }
       else if ((BT_buttonState & (1 << D_ALMBUTTON)) == (1 << D_ALMBUTTON))
       {
+        if (B_rtcAvailable)
+        {
+          //hr, min, sec
+          rtc.setTime(BT_currHr, BT_currMin, 0);
+          EEPROM.update(D_eepromAdrRtcAvailable, 1);
+        }
         if (BT_prevState == D_RunClockAlarmSet_State)
         {
           BT_State = D_RunClockAlarmSet_State;
