@@ -27,8 +27,8 @@
 //#define D_RELOADvalFor20ms 25536
 //#define D_RELOADvalFor2ms 61540
 #define D_RELOADvalFor5ms 55621 //4957µs
-#define D_mp3Clock 0
-#define D_4511_4017 1
+#define D_mp3Clock 1
+#define D_4511_4017 0
 #if (D_mp3Clock)
   //pinning for for MP3-clock
   #define D_SEGCLOCKpin 0
@@ -88,8 +88,8 @@ Adafruit_VS1053_FilePlayer musicPlayer =
   // create shield-example object!
   Adafruit_VS1053_FilePlayer(VS1053RESETpin, VS1053CSpin, VS1053DCSpin, VS1053DREQpin, SDCARDCSpin);
 
-byte BT_mk_month = 4;
-byte BT_mk_day = 11;
+byte BT_mk_month = 8;
+byte BT_mk_day = 8;
 
 bool BL_setupFinished = false;
 
