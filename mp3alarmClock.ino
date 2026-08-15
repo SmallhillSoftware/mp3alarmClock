@@ -19,7 +19,7 @@
 // These are the pins used for the music maker shield
 #define VS1053RESETpin -1      // VS1053 reset pin (unused!)
 #define VS1053CSpin     7      // VS1053 chip select pin (output)
-#define VS1053DCSpin    6      // VS1053 Data/command select pin (output)
+#define VS1053DCSpin    6      // VS1053 Data/comm select pin (output)
 // These are common pins between breakout and shield
 #define SDCARDCSpin     4      // Card chip select pin
 // DREQ should be an Int pin, see http://arduino.cc/en/Reference/attachInterrupt
@@ -80,6 +80,9 @@
 #define D_eepromAdrAlarmMin          2
 #define D_eepromAdrRtcAvailable      3
 
+#define D_invalid_hour   25
+#define D_invalid_minute 61
+
 
 /******************************************************************************
  * globale Variablen
@@ -89,7 +92,7 @@ Adafruit_VS1053_FilePlayer musicPlayer =
   Adafruit_VS1053_FilePlayer(VS1053RESETpin, VS1053CSpin, VS1053DCSpin, VS1053DREQpin, SDCARDCSpin);
 
 byte BT_mk_month = 8;
-byte BT_mk_day = 8;
+byte BT_mk_day = 10;
 
 bool BL_setupFinished = false;
 
@@ -97,8 +100,8 @@ bool BL_setupFinished = false;
 byte BT_currHr = 12;
 byte BT_currMin = 34;
 //alarm variables
-byte BT_alarmHr = 0;
-byte BT_alarmMin = 0;
+byte BT_alarmHr = D_invalid_hour;
+byte BT_alarmMin = D_invalid_minute;
 //display variables
 byte BT_dispHr = 0;
 byte BT_dispMin = 0;
@@ -160,9 +163,70 @@ bool B_playMusic = false;
 byte BT_rtcYear;
 bool B_rtcAvailable;
 
+typedef struct {
+    byte rHr;
+    byte rMin;
+} byte_Hr_Min;
+
+
+
 /******************************************************************************
  * Funktionen
  ******************************************************************************/
+byte_Hr_Min incDec1Minute(byte tHr, byte tMin, signed int tSign)
+{
+byte_Hr_Min retTime;
+  if (tSign > 0) //1 minute to add
+  {
+    if ((tHr == 23) && (tMin == 59))
+    {
+      retTime.rHr  = 0;
+      retTime.rMin = 0;
+    } //end of if ((tHr == 23) && (tMin == 59))
+    else
+    {
+      if (tMin == 59)
+      {
+        retTime.rHr  = tHr + 1;
+        retTime.rMin = 0;
+      }
+      else
+      {
+        retTime.rHr  = tHr;
+        retTime.rMin = tMin + 1;
+      }
+    } // end of else of if ((tHr == 23) && (tMin == 59))
+  } //end of if (tSign > 0)
+  else if (tSign < 0) //1 minute to substract
+  {
+    if ((tHr == 0) && (tMin == 0))
+    {
+      retTime.rHr  = 23;
+      retTime.rMin = 59;
+    }
+    else
+    {
+      if (tMin == 0)
+      {
+        retTime.rHr  = tHr - 1;
+        retTime.rMin = 0;
+      }
+      else
+      {
+        retTime.rHr  = tHr;
+        retTime.rMin = tMin - 1;
+      }
+    }
+  }
+  else
+  {
+    retTime.rHr = tHr;
+    retTime.rMin = tMin;
+  }
+  return retTime;
+}
+
+
 void initSegmentCounter(void)
 {
   digitalWrite(D_SEGCLOCKpin, LOW);
@@ -501,7 +565,10 @@ ISR(TIMER1_OVF_vect)
 
 void loop()
 {
+byte bt_intermediate_alarmHr = D_invalid_hour;
+byte bt_intermediate_alarmMin = D_invalid_minute;
 unsigned int cntr = 0;
+byte_Hr_Min tmpRetTime;
 //build file name
 sprintf(C_filename, "/%02d.mp3", UC_filenumber);
   
@@ -571,6 +638,9 @@ byte bt_eepromData;
         if ((B_alarmHrInEeprom == true) && (B_alarmMinInEeprom == true))
         {
           BT_State = D_RunClockNoAlarmSet_State;
+          //write alarm time to real global variable
+          BT_alarmHr  = UC_storedAlarmHr;
+          BT_alarmMin = UC_storedAlarmMin;
         }
         else
         {
@@ -611,9 +681,6 @@ byte bt_eepromData;
       BT_dispHr = BT_currHr;
       BT_dispMin = BT_currMin;
       BT_dispState = D_DISPSTATECLK;
-      //wenn ich diese Bedingung rausnehme dann wechselt er nicht mehr in den Einstellmodus
-      //wenn ich dann aber den Alarmzustand aktiviere wechselt er in den Einstellmodus und
-      //alles blinkt
       if ((BT_buttonState & (1 << D_SETTIMEBUTTON)) == (1 << D_SETTIMEBUTTON))
       {
         BT_prevState = BT_State; //store previous state
@@ -651,6 +718,14 @@ byte bt_eepromData;
       {
         bt_eepromData = UC_filenumber + 0x80;
         EEPROM.update(D_eepromAdrFileHandling, bt_eepromData);
+        //set intermediate alarm time 1 minute ahead
+        tmpRetTime = incDec1Minute(BT_alarmHr, BT_alarmMin, +1);
+        bt_intermediate_alarmHr  = tmpRetTime.rHr;
+        bt_intermediate_alarmMin = tmpRetTime.rMin;
+        //set real alarm 1 minute back
+        tmpRetTime = incDec1Minute(BT_alarmHr, BT_alarmMin, -1);
+        BT_alarmHr =  tmpRetTime.rHr;
+        BT_alarmMin = tmpRetTime.rMin;
         BT_State = D_RunClockAlarmSet_State;
       }
       break; //D_RunClockAlarmActive_State
@@ -728,20 +803,14 @@ byte bt_eepromData;
       BT_dispHr = 99;
       BT_dispMin = 99;
       BT_dispState = D_DISPSTATEALM;
-      //ob ich diese Bedingung rauskommentiere oder drinlasse macht keinen Unterschied
-      //er wechselt in den Einstell-Flacker-Modus
       if ((BT_buttonState & (1 << D_HOURINCBUTTON)) == (1 << D_HOURINCBUTTON))
       {
         BT_State = D_AdjustAlarmHr_State;
       }
-      //ob ich diese Bedingung rauskommentiere oder drinlasse macht keinen Unterschied
-      //er wechselt in den Einstell-Flacker-Modus
       else if ((BT_buttonState & (1 << D_MININCBUTTON)) == (1 << D_MININCBUTTON))
       {
         BT_State = D_AdjustAlarmMn_State;
       }
-      //wenn ich diese Bedingungs auskommentiere wechselt er nicht mehr in den
-      //Einstell-Flacker-Modus
       else if ((BT_buttonState & (1 << D_SETTIMEBUTTON)) == (1 << D_SETTIMEBUTTON))
       {
         //write Alarm Hour and Minute to EEPROM
@@ -826,6 +895,19 @@ byte bt_eepromData;
     if (musicPlayer.playingMusic)
     {
       musicPlayer.stopPlaying();
+    }
+  }
+  if ((bt_intermediate_alarmHr != D_invalid_hour) && (bt_intermediate_alarmMin != D_invalid_minute))
+  {
+    if ((BT_currHr == bt_intermediate_alarmHr) && (BT_currMin == bt_intermediate_alarmMin)) //1 minute elapsed real alarm time can be set again
+    {
+      //set alarm time back to real values
+      tmpRetTime = incDec1Minute(BT_alarmHr, BT_alarmMin, +1);
+      BT_alarmHr = tmpRetTime.rHr;
+      BT_alarmMin =  tmpRetTime.rMin;
+      //set intermediate alarm time back to invalid values
+      bt_intermediate_alarmHr  = D_invalid_hour;
+      bt_intermediate_alarmMin = D_invalid_minute;
     }
   }
 }
