@@ -92,7 +92,7 @@ Adafruit_VS1053_FilePlayer musicPlayer =
   Adafruit_VS1053_FilePlayer(VS1053RESETpin, VS1053CSpin, VS1053DCSpin, VS1053DREQpin, SDCARDCSpin);
 
 byte BT_mk_month = 8;
-byte BT_mk_day = 10;
+byte BT_mk_day = 19;
 
 bool BL_setupFinished = false;
 
@@ -168,7 +168,9 @@ typedef struct {
     byte rMin;
 } byte_Hr_Min;
 
-
+#define D_hrForRtcResync 4
+#define D_minForRtcResync 20
+#define D_allowedDeltaMinForResync 10
 
 /******************************************************************************
  * Funktionen
@@ -209,7 +211,7 @@ byte_Hr_Min retTime;
       if (tMin == 0)
       {
         retTime.rHr  = tHr - 1;
-        retTime.rMin = 0;
+        retTime.rMin = 59;
       }
       else
       {
@@ -565,6 +567,10 @@ ISR(TIMER1_OVF_vect)
 
 void loop()
 {
+bool b_resync_done = false;
+byte bt_interim_currHr = 0;
+byte bt_interim_currMin = 0;
+byte bt_delta_min = 0;
 byte bt_intermediate_alarmHr = D_invalid_hour;
 byte bt_intermediate_alarmMin = D_invalid_minute;
 unsigned int cntr = 0;
@@ -718,14 +724,17 @@ byte bt_eepromData;
       {
         bt_eepromData = UC_filenumber + 0x80;
         EEPROM.update(D_eepromAdrFileHandling, bt_eepromData);
-        //set intermediate alarm time 1 minute ahead
-        tmpRetTime = incDec1Minute(BT_alarmHr, BT_alarmMin, +1);
-        bt_intermediate_alarmHr  = tmpRetTime.rHr;
-        bt_intermediate_alarmMin = tmpRetTime.rMin;
-        //set real alarm 1 minute back
-        tmpRetTime = incDec1Minute(BT_alarmHr, BT_alarmMin, -1);
-        BT_alarmHr =  tmpRetTime.rHr;
-        BT_alarmMin = tmpRetTime.rMin;
+        if ((BT_currHr == BT_alarmHr) && (BT_currMin == BT_alarmMin))
+        {
+          //set intermediate alarm time 1 minute ahead
+          tmpRetTime = incDec1Minute(BT_alarmHr, BT_alarmMin, +1);
+          bt_intermediate_alarmHr  = tmpRetTime.rHr;
+          bt_intermediate_alarmMin = tmpRetTime.rMin;
+          //set real alarm 1 minute back
+          tmpRetTime = incDec1Minute(BT_alarmHr, BT_alarmMin, -1);
+          BT_alarmHr =  tmpRetTime.rHr;
+          BT_alarmMin = tmpRetTime.rMin;
+        }
         BT_State = D_RunClockAlarmSet_State;
       }
       break; //D_RunClockAlarmActive_State
@@ -908,6 +917,34 @@ byte bt_eepromData;
       //set intermediate alarm time back to invalid values
       bt_intermediate_alarmHr  = D_invalid_hour;
       bt_intermediate_alarmMin = D_invalid_minute;
+      //MCP.write1(D_MID_LEDS_OUT, HIGH); //debugging: switch mid leds off
+    }
+    /*else
+    {
+      MCP.write1(D_MID_LEDS_OUT, LOW); //debugging: switch mid leds on
+    }*/
+  }
+  if (B_timeFromRtc)
+  {
+    if ((BT_currHr == D_hrForRtcResync) && (BT_currMin == D_minForRtcResync) && (b_resync_done == false))
+    {
+      //read time from RTC
+      bt_interim_currHr  = rtc.getHour();
+      bt_interim_currMin = rtc.getMinute();
+      bt_delta_min = abs(BT_currMin - bt_interim_currMin);
+      //re-sync when current hour from RAM and RTC matches and minute distance is below a certain limit
+      if ((bt_delta_min < D_allowedDeltaMinForResync) && (BT_currHr == bt_interim_currHr))
+      {
+        //resync current time from RTC
+        BT_currHr = bt_interim_currHr;
+        BT_currMin = bt_interim_currMin;
+        b_resync_done = true;
+      }
+    }
+    else if ((BT_currHr == D_hrForRtcResync) && (BT_currMin == (D_minForRtcResync+1)) && (b_resync_done == true))
+    {
+      //reset re-sync flag after 1 minute
+      b_resync_done = false;
     }
   }
 }
